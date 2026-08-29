@@ -1,0 +1,11 @@
+namespace: observability-test
+resources:
+  - namespace.yaml
+  - workload.yaml
+  - collector.yaml
+configMapGenerator:
+  - name: test-agent-config
+    files:
+      - config.yaml=agent-config.yaml
+generatorOptions:
+  disableNameSuffixHash: true

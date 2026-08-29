@@ -1,0 +1,4 @@
+generated/
+*.key
+*.csr
+*.crt

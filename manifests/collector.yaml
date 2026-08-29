@@ -1,0 +1,36 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: test-agent}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: test-agent}
+spec:
+  selector: {matchLabels: {app: test-agent}}
+  template:
+    metadata: {labels: {app: test-agent}}
+    spec:
+      serviceAccountName: test-agent
+      tolerations: [{operator: Exists}]
+      containers:
+        - name: collector
+          image: REPLACE_WITH_COLLECTOR_IMAGE
+          args: [--config=/etc/otel/config.yaml]
+          env:
+            - {name: ACCOUNT_ID, value: test-acme}
+            - {name: SITE_ID, value: test-site-a}
+            - {name: AGENT_ID, value: test-k8s-agent}
+            - {name: MY_POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
+            - {name: OTLP_GATEWAY_ENDPOINT, value: otlp-gateway.intelligent-observability.svc:4317}
+          volumeMounts:
+            - {name: config, mountPath: /etc/otel, readOnly: true}
+            - {name: tls, mountPath: /etc/otel/tls, readOnly: true}
+            - {name: hostfs, mountPath: /hostfs, readOnly: true}
+            - {name: logs, mountPath: /var/log/pods, readOnly: true}
+            - {name: storage, mountPath: /var/lib/otel}
+      volumes:
+        - {name: config, configMap: {name: test-agent-config}}
+        - {name: tls, secret: {secretName: test-agent-mtls}}
+        - {name: hostfs, hostPath: {path: /, type: Directory}}
+        - {name: logs, hostPath: {path: /var/log/pods, type: DirectoryOrCreate}}
+        - {name: storage, hostPath: {path: /var/lib/observability-test-agent, type: DirectoryOrCreate}}

@@ -1,0 +1,35 @@
+extensions:
+  health_check: {endpoint: ${env:MY_POD_IP}:13133}
+  file_storage: {directory: /var/lib/otel/storage}
+receivers:
+  hostmetrics:
+    root_path: /hostfs
+    collection_interval: 15s
+    scrapers: {cpu: {}, memory: {}, filesystem: {}, disk: {}, network: {}, load: {}}
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: test-workload
+          static_configs: [{targets: [metrics-workload.observability-test.svc:8080]}]
+  filelog:
+    include: [/var/log/pods/observability-test_*/*/*.log]
+    start_at: beginning
+processors:
+  memory_limiter: {check_interval: 1s, limit_mib: 192, spike_limit_mib: 64}
+  resource/identity:
+    attributes:
+      - {key: account.id, action: upsert, value: ${env:ACCOUNT_ID}}
+      - {key: site.id, action: upsert, value: ${env:SITE_ID}}
+      - {key: agent.id, action: upsert, value: ${env:AGENT_ID}}
+  batch: {timeout: 5s}
+exporters:
+  otlp:
+    endpoint: ${env:OTLP_GATEWAY_ENDPOINT}
+    tls: {ca_file: /etc/otel/tls/ca.crt, cert_file: /etc/otel/tls/tls.crt, key_file: /etc/otel/tls/tls.key}
+    sending_queue: {enabled: true, storage: file_storage}
+    retry_on_failure: {enabled: true, max_elapsed_time: 0s}
+service:
+  extensions: [health_check, file_storage]
+  pipelines:
+    metrics: {receivers: [hostmetrics, prometheus], processors: [memory_limiter, resource/identity, batch], exporters: [otlp]}
+    logs: {receivers: [filelog], processors: [memory_limiter, resource/identity, batch], exporters: [otlp]}
