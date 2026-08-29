@@ -1,0 +1,3 @@
+aws_region = "ap-south-1"
+name       = "intelligent-observability-agent-test"
+tags = { Environment = "test", Purpose = "isolated-agent-integration" }

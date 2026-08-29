@@ -21,7 +21,7 @@ spec:
             - {name: SITE_ID, value: test-site-a}
             - {name: AGENT_ID, value: test-k8s-agent}
             - {name: MY_POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
-            - {name: OTLP_GATEWAY_ENDPOINT, value: otlp-gateway.intelligent-observability.svc:4317}
+            - {name: OTLP_GATEWAY_ENDPOINT, value: REPLACE_WITH_PLATFORM_OTLP_ENDPOINT}
           volumeMounts:
             - {name: config, mountPath: /etc/otel, readOnly: true}
             - {name: tls, mountPath: /etc/otel/tls, readOnly: true}

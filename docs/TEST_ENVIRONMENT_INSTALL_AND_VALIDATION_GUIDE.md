@@ -1,18 +1,18 @@
 # Test environment installation and validation guide
 
-Use this guide after the Intelligent Observability Platform is running on EKS. It deploys synthetic workloads and an Intelligent Collector DaemonSet into the same cluster, enrols a test agent through the control plane, and validates that the agent can export telemetry over mTLS.
+Use this guide after the Intelligent Observability Platform is running on EKS. It creates a separate VPC and `agent-test` EKS cluster, deploys synthetic workloads and an Intelligent Collector DaemonSet there, enrols a test agent through the platform control plane, and validates cross-cluster mTLS telemetry export.
 
 ## 1. Prerequisites
 
 You need:
 
-- A healthy platform EKS deployment in namespace `intelligent-observability`.
+- A healthy, separate platform EKS deployment in namespace `intelligent-observability`.
 - `kubectl`, `kustomize`, `curl`, `openssl`, and `jq` installed locally.
 - Access to the platform cluster with permissions to create a namespace, ConfigMap, Secret, DaemonSet, Deployment, Service, and CronJob.
 - A container image for Intelligent Collector that contains the `hostmetrics`, `prometheus`, `filelog`, `otlp`, and `file_storage` components.
 - The control-plane administrator API key and the agent CA PEM that the OTLP gateway trusts.
 
-Confirm the active context is the intended test cluster:
+Confirm the platform cluster is healthy before creating the agent-test cluster:
 
 ```sh
 kubectl config current-context
@@ -30,9 +30,22 @@ kubectl rollout status deployment/metrics-writer -n intelligent-observability --
 kubectl rollout status deployment/logs-writer -n intelligent-observability --timeout=300s
 ```
 
-## 2. Set test values
+## 2. Configure the isolated agent-test Terraform environment
 
 Run from the test-automation repository:
+
+```sh
+cd "/Users/anupamdivesh/Documents/Observability Platform/intelligent-observability-test-automation"
+cp terraform/terraform.tfvars.example terraform/terraform.tfvars
+
+terraform -chdir=terraform init
+terraform -chdir=terraform validate
+terraform -chdir=terraform plan
+```
+
+Review the plan. It must create a distinct VPC and EKS cluster named `intelligent-observability-agent-test` by default. It must not alter the platform cluster or its VPC.
+
+## 3. Set test values
 
 ```sh
 cd "/Users/anupamdivesh/Documents/Observability Platform/intelligent-observability-test-automation"
@@ -44,9 +57,12 @@ export AGENT_ID=test-k8s-agent
 export COLLECTOR_IMAGE=<account-id>.dkr.ecr.<region>.amazonaws.com/intelligent-collector:<immutable-tag>
 export CONTROL_PLANE_API_KEY=<control-plane-admin-api-key>
 export AGENT_CA_FILE=/absolute/path/to/agent-ca.crt
+export AWS_REGION=ap-south-1
+export PLATFORM_CLUSTER_NAME=intelligent-observability-dev
+export PLATFORM_OTLP_ENDPOINT=otlp.test.example.com:4317
 ```
 
-The test IDs deliberately identify a synthetic tenant. Do not reuse a customer Account or Site ID. `AGENT_CA_FILE` must be the same CA certificate stored in the platform’s `otlp-gateway-agent-mtls` Secret as `ca.crt`.
+The test IDs deliberately identify a synthetic tenant. Do not reuse a customer Account or Site ID. `AGENT_CA_FILE` must be the same CA certificate stored in the platform’s `otlp-gateway-agent-mtls` Secret as `ca.crt`. `PLATFORM_OTLP_ENDPOINT` must be the platform NLB DNS name (or Route 53 alias) and its certificate must contain that name as a SAN.
 
 If you are an authorized platform operator and need to retrieve the test CA from the cluster:
 
@@ -58,7 +74,7 @@ export AGENT_CA_FILE=/tmp/agent-ca.crt
 
 Keep the file protected and delete it from the workstation after use.
 
-## 3. Validate the repository before deployment
+## 4. Validate the repository before deployment
 
 These checks do not change the cluster:
 
@@ -70,24 +86,23 @@ kubectl kustomize manifests >/tmp/observability-test.yaml
 
 Review the rendered image placeholder before continuing. It will be replaced in the next step.
 
-## 4. Create the test namespace and enroll the agent
+## 5. Create the independent cluster, enroll the agent, and deploy test workloads
 
-Create only the namespace first; the enrollment script must write the issued mTLS secret there.
+Run the one-command isolated deployment:
 
 ```sh
-kubectl apply -f manifests/namespace.yaml
-./scripts/enroll-test-agent.sh
-kubectl -n "$TEST_NAMESPACE" get secret test-agent-mtls
+./scripts/deploy-isolated-agent-test.sh
 ```
 
-The enrollment script performs these actions:
+The script performs these actions:
 
-1. Opens a temporary local port-forward to the platform control plane.
-2. Creates `test-acme` Account and `test-site-a` Site if they do not yet exist.
-3. Creates a single-use enrollment token for `test-k8s-agent`.
-4. Generates a local key and CSR.
-5. Submits the CSR to `/v1/enroll`.
-6. Stores the returned agent certificate, private key, and trusted gateway CA in `test-agent-mtls`.
+1. Runs Terraform to create an isolated VPC and agent-test EKS cluster.
+2. Fetches kubeconfig contexts for the platform cluster and the agent-test cluster.
+3. Creates `observability-test` only in the agent-test cluster.
+4. Opens a port-forward only to the platform control plane, creates the test Account/Site/enrollment token, and submits an agent CSR.
+5. Writes the issued certificate only to `agent-test/observability-test` as `test-agent-mtls`.
+6. Deploys the synthetic workload and Collector DaemonSet only to the agent-test cluster.
+7. Runs the smoke test against agent-test pods.
 
 The expected agent certificate identity is:
 
@@ -95,19 +110,7 @@ The expected agent certificate identity is:
 spiffe://intelligent-observability/account/test-acme/site/test-site-a/agent/test-k8s-agent
 ```
 
-## 5. Configure the Collector image and deploy test workloads
-
-Set the image only in this local test checkout:
-
-```sh
-cd manifests
-kustomize edit set image REPLACE_WITH_COLLECTOR_IMAGE="$COLLECTOR_IMAGE"
-cd ..
-
-kubectl apply -k manifests
-```
-
-This deploys:
+This deployment creates:
 
 - `metrics-workload`: two BusyBox exporter pods exposing Prometheus metrics.
 - `log-generator`: a CronJob that emits synthetic log lines every two minutes.
@@ -121,10 +124,11 @@ kubectl -n "$TEST_NAMESPACE" rollout status daemonset/test-agent --timeout=300s
 kubectl -n "$TEST_NAMESPACE" get pods -o wide
 ```
 
-## 6. Run the automated smoke test
+## 6. Run the automated smoke test again if required
 
 ```sh
-TEST_NAMESPACE="$TEST_NAMESPACE" ./scripts/run-e2e.sh
+export AGENT_KUBECONTEXT=$(kubectl config get-contexts -o name | grep '/intelligent-observability-agent-test$' | head -1)
+TEST_NAMESPACE="$TEST_NAMESPACE" AGENT_KUBECONTEXT="$AGENT_KUBECONTEXT" ./scripts/run-e2e.sh
 ```
 
 The smoke test validates workload and DaemonSet readiness, prints recent Collector logs, and fails if it finds common export, TLS, or collector error messages.
