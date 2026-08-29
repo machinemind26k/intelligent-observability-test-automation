@@ -2,6 +2,8 @@
 
 Deploys a synthetic multi-tenant integration workload and Intelligent Collector DaemonSet to an existing EKS platform cluster. It validates the real telemetry path rather than only testing platform pods.
 
+Use the complete [test environment installation and validation guide](docs/TEST_ENVIRONMENT_INSTALL_AND_VALIDATION_GUIDE.md) for prerequisites, enrollment, deployment, Grafana checks, troubleshooting, and cleanup.
+
 ## What it creates
 
 - `observability-test` namespace with a Prometheus metrics workload and recurring log generator.
